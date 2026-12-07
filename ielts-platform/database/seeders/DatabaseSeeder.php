@@ -13,6 +13,8 @@ class DatabaseSeeder extends Seeder
             DiagnosticTestSeeder::class,
             PracticeReadingTestSeeder::class,
             PracticeListeningTestSeeder::class,
+            PracticeWritingTestSeeder::class,
+            PracticeSpeakingTestSeeder::class,
             DailyTipSeeder::class,
         ]);
     }
