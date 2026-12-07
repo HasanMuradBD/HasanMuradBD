@@ -2,43 +2,75 @@
 namespace App\Http\Controllers;
 
 use App\Models\Test;
+use App\Models\TestAttempt;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 
 class PracticeTestController extends Controller
 {
-    /** The four student-facing practice modules, in display order. */
-    private const MODULES = ['reading', 'listening', 'writing', 'speaking'];
+    private const MODULE_ORDER = ['listening', 'reading', 'writing', 'speaking'];
 
     public function index(Request $request)
     {
-        // One grouped query instead of four — count + lightweight test list per module.
-        $active = Test::where('is_active', true)
-            ->whereIn('module', self::MODULES)
-            ->orderByDesc('id')
-            ->get(['id', 'title', 'module', 'duration_minutes', 'total_questions', 'academic_or_general']);
+        $userId = $request->user()->id;
 
-        $modules = [];
-        foreach (self::MODULES as $module) {
-            $tests = $active->where('module', $module)->values();
+        $tests = Test::where('is_active', true)
+            ->whereIn('module', self::MODULE_ORDER)
+            ->orderBy('set_number')
+            ->get(['id', 'title', 'series', 'set_number', 'module', 'duration_minutes', 'total_questions']);
 
-            $modules[$module] = [
-                'count'      => $tests->count(),
-                'first_test' => $tests->first()
-                    ? ['id' => $tests->first()->id, 'title' => $tests->first()->title, 'duration_minutes' => $tests->first()->duration_minutes]
-                    : null,
-                'tests'      => $tests->map(fn ($t) => [
-                    'id'                  => $t->id,
-                    'title'               => $t->title,
-                    'duration_minutes'    => $t->duration_minutes,
-                    'total_questions'     => $t->total_questions,
-                    'academic_or_general' => $t->academic_or_general,
-                ])->all(),
+        // Best (highest) band the user has achieved per test.
+        $bestBands = TestAttempt::where('user_id', $userId)
+            ->where('status', 'completed')
+            ->whereNotNull('overall_band')
+            ->selectRaw('test_id, MAX(overall_band) as band')
+            ->groupBy('test_id')
+            ->pluck('band', 'test_id');
+
+        // Group: series → set_number → [modules]
+        $seriesMap = [];
+        foreach ($tests as $t) {
+            $seriesName = $t->series ?: 'IELTS Practice';
+            $setNo      = $t->set_number ?: 1;
+
+            $seriesMap[$seriesName][$setNo][$t->module] = [
+                'test_id'          => $t->id,
+                'title'            => $t->title,
+                'duration_minutes' => $t->duration_minutes,
+                'total_questions'  => $t->total_questions,
+                'band'             => isset($bestBands[$t->id]) ? (float) $bestBands[$t->id] : null,
             ];
         }
 
-        return Inertia::render('PracticeTests', [
-            'modules' => $modules,
-        ]);
+        // Shape into ordered arrays for the front end.
+        $series = [];
+        foreach ($seriesMap as $seriesName => $sets) {
+            ksort($sets);
+            $setList = [];
+            foreach ($sets as $setNo => $modules) {
+                $bands = array_values(array_filter(array_map(fn ($m) => $m['band'], $modules), fn ($b) => $b !== null));
+                $overall = count($bands) ? round(array_sum($bands) / count($bands) * 2) / 2 : null;
+
+                $moduleList = [];
+                foreach (self::MODULE_ORDER as $mod) {
+                    $moduleList[] = [
+                        'module'    => $mod,
+                        'available' => isset($modules[$mod]),
+                        'test_id'   => $modules[$mod]['test_id'] ?? null,
+                        'band'      => $modules[$mod]['band'] ?? null,
+                    ];
+                }
+
+                $setList[] = [
+                    'set_number' => $setNo,
+                    'label'      => "Test {$setNo}",
+                    'overall'    => $overall,
+                    'modules'    => $moduleList,
+                ];
+            }
+            $series[] = ['name' => $seriesName, 'sets' => $setList];
+        }
+
+        return Inertia::render('PracticeTests', ['series' => $series]);
     }
 }

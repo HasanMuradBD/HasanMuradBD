@@ -15,6 +15,7 @@ class DatabaseSeeder extends Seeder
             PracticeListeningTestSeeder::class,
             PracticeWritingTestSeeder::class,
             PracticeSpeakingTestSeeder::class,
+            TestSeriesSeeder::class,
             DailyTipSeeder::class,
         ]);
     }
